@@ -1277,9 +1277,9 @@ void CrazyflieBroadcaster::sendExternalPositions(
   crtpExternalPositionPacked req;
   size_t j = 0;
   for (size_t i = 0; i < data.size(); ++i) {
-    req.add(data[i].id, data[i].x * 1000, data[i].y * 1000, data[i].z * 1000);
+    req.add(data[i].id, data[i].x * 1000, data[i].y * 1000, data[i].z * 1000, data[i].ageMs);
     ++j;
-    if (j == 4) {
+    if (j == 3) { // was 4 before ageMs was added to the packed item (issue #80)
       m_connection.send(req);
       req.clear();
       j = 0;
@@ -1310,7 +1310,7 @@ void CrazyflieBroadcaster::sendExternalPoses(
   for (size_t i = 0; i < data.size(); ++i) {
     float q[4] = {data[i].qx, data[i].qy, data[i].qz, data[i].qw};
     uint32_t quat = quatcompress(q);
-    req.add(data[i].id, data[i].x * 1000, data[i].y * 1000, data[i].z * 1000, quat);
+    req.add(data[i].id, data[i].x * 1000, data[i].y * 1000, data[i].z * 1000, quat, data[i].ageMs);
     ++j;
     if (j == 2) {
       m_connection.send(req);
