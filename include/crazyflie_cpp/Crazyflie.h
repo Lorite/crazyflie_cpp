@@ -794,6 +794,7 @@ public:
     float x;
     float y;
     float z;
+    uint16_t ageMs; // measurement age (ms) at transmit; relative, clock-domain-invariant (issue #80)
   };
 
   void sendExternalPositions(
@@ -809,6 +810,7 @@ public:
     float qy;
     float qz;
     float qw;
+    uint16_t ageMs; // measurement age (ms) at transmit; relative, clock-domain-invariant (issue #80)
   };
 
   void sendExternalPoses(
