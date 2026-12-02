@@ -391,6 +391,12 @@ private:
   bitcraze::crazyflieLinkCpp::Packet waitForResponse(
       std::function<bool(const bitcraze::crazyflieLinkCpp::Packet&)> condition);
 
+  // Like waitForResponse(condition), but gives up when the timeout passes.
+  // Returns an invalid (default-constructed) packet on timeout.
+  bitcraze::crazyflieLinkCpp::Packet waitForResponse(
+      std::function<bool(const bitcraze::crazyflieLinkCpp::Packet&)> condition,
+      std::chrono::milliseconds timeout);
+
   void processPacket(const bitcraze::crazyflieLinkCpp::Packet& p);
 
 #if 0

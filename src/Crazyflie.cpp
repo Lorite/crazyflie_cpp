@@ -868,46 +868,62 @@ void Crazyflie::requestParamValues()
 
 void Crazyflie::requestMemoryToc()
 {
+  // One request at a time, each with a bounded wait and a resend: a single
+  // lost reply used to block the caller (and the ROS node's constructor) forever.
+  constexpr int attempts = 10;
+  constexpr std::chrono::milliseconds attemptTimeout(200);
+
   // Find the number of memories
-  crtpMemoryGetNumberRequest req;
-  m_connection.send(req);
-  using res = crtpMemoryGetNumberResponse;
-  auto p = waitForResponse(&res::valid);
-  uint8_t numberOfMemories = res::numberOfMemories(p);
+  bitcraze::crazyflieLinkCpp::Packet p;
+  for (int attempt = 1; attempt <= attempts; ++attempt) {
+    crtpMemoryGetNumberRequest req;
+    m_connection.send(req);
+    p = waitForResponse(&crtpMemoryGetNumberResponse::valid, attemptTimeout);
+    if (p.valid()) {
+      break;
+    }
+    m_logger.warning("Memory TOC: no reply to the memory count request (attempt "
+        + std::to_string(attempt) + "/" + std::to_string(attempts) + ")");
+  }
+  if (!p.valid()) {
+    throw std::runtime_error("Memory TOC: no reply to the memory count request after "
+        + std::to_string(attempts) + " attempts");
+  }
+  uint8_t numberOfMemories = crtpMemoryGetNumberResponse::numberOfMemories(p);
 
   m_logger.info("Memories: " + std::to_string(numberOfMemories));
 
-  // Request detailed information
+  // Request detailed information. Only a reply with the requested id is
+  // accepted, so a late reply for another id cannot fill the wrong entry
+  // (this replaces the FIRMWARE_BUGGY mismatch-and-retry branch).
   m_memoryTocEntries.resize(numberOfMemories);
 
+  using res = crtpMemoryGetInfoResponse;
   for (uint8_t i = 0; i < numberOfMemories; ++i) {
-    crtpMemoryGetInfoRequest req(i);
-    m_connection.send(req);
-
-#ifndef FIRMWARE_BUGGY
-  }
-
-  // Update internal structure with obtained data
-  for (uint8_t i = 0; i < numberOfMemories; ++i) {
-#endif
-    using res = crtpMemoryGetInfoResponse;
-    auto p = waitForResponse(&res::valid);
+    auto matches = [i](const bitcraze::crazyflieLinkCpp::Packet& q) {
+      return res::valid(q) && res::id(q) == i;
+    };
+    bitcraze::crazyflieLinkCpp::Packet r;
+    for (int attempt = 1; attempt <= attempts; ++attempt) {
+      crtpMemoryGetInfoRequest req(i);
+      m_connection.send(req);
+      r = waitForResponse(matches, attemptTimeout);
+      if (r.valid()) {
+        break;
+      }
+      m_logger.warning("Memory TOC: no reply for memory " + std::to_string(i)
+          + " (attempt " + std::to_string(attempt) + "/" + std::to_string(attempts) + ")");
+    }
+    if (!r.valid()) {
+      throw std::runtime_error("Memory TOC: no reply for memory " + std::to_string(i)
+          + " after " + std::to_string(attempts) + " attempts");
+    }
 
     MemoryTocEntry& entry = m_memoryTocEntries[i];
     entry.id = i;
-    entry.type = (MemoryType)res::type(p);
-    entry.size = res::size(p);
-    entry.addr = res::addr(p);
-
-#ifdef FIRMWARE_BUGGY
-    if (res::id(p) != i)
-    {
-      m_logger.warning("Firmware bug! expected " + std::to_string(i) + " got " + std::to_string(res::id(p)));
-      --i; // try again...
-    }
-#else
-    assert(res::id(p) == i);
-#endif
+    entry.type = (MemoryType)res::type(r);
+    entry.size = res::size(r);
+    entry.addr = res::addr(r);
   }
 }
 
@@ -978,6 +994,29 @@ bitcraze::crazyflieLinkCpp::Packet Crazyflie::waitForResponse(
 {
   while (true) {
     auto p = m_connection.recv(0);
+    processPacket(p);
+    if (condition(p)) {
+      return p;
+    }
+  }
+}
+
+bitcraze::crazyflieLinkCpp::Packet Crazyflie::waitForResponse(
+    std::function<bool(const bitcraze::crazyflieLinkCpp::Packet &)> condition,
+    std::chrono::milliseconds timeout)
+{
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (true) {
+    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now());
+    if (remaining.count() <= 0) {
+      return bitcraze::crazyflieLinkCpp::Packet();
+    }
+    // recv(0) would block forever, so the argument must stay >= 1 ms.
+    auto p = m_connection.recv(static_cast<unsigned int>(remaining.count()));
+    if (!p.valid()) {
+      continue; // recv timed out, the deadline check above ends the loop
+    }
     processPacket(p);
     if (condition(p)) {
       return p;
